@@ -111,12 +111,16 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                           | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
+| [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
 | [3MF `.3mf`](docs/format-support.md#3mf-3mf)                                                                         | L0    | Parsed         | Yes   |
+| [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
+| [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
 | [COLLADA `.dae`](docs/format-support.md#collada-dae)                                                                 | L0    | Parsed         | No    |
 | [glTF 2.0 `.gltf` and `.glb`](docs/format-support.md#gltf-20-gltf-and-glb)                                           | L0    | Parsed         | No    |
 | [OFF `.off`](docs/format-support.md#off-off)                                                                         | L0    | Parsed         | Yes   |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
+| [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |
 | [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
 | [Stanford PLY `.ply`](docs/format-support.md#stanford-ply-ply)                                                       | L0    | Parsed         | Yes   |
 | [STL `.stl`](docs/format-support.md#stl-stl)                                                                         | L0    | Parsed         | Yes   |

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [ci-3594]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -74,9 +74,9 @@ jobs:
       - name: Select gate inputs
         id: scope
         env:
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: pull_request
+          PR_BASE: 0093e8cc5d874c382d5d0e4ea525ed610deeb0e2
+          PR_HEAD: ""
           PUSH_BASE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}

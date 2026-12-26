@@ -47,6 +47,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, FaceId, Identity, PointId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
@@ -4787,6 +4788,26 @@ fn procedural_pcurve_source_map(
     Ok(Some((u_map.0, u_map.1, v_map.0, v_map.1)))
 }
 
+const IDENTITY_CHART: [[f64; 3]; 2] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+
+/// The parameters that a file states on a Type 190 to 198 surface, as rows
+/// over the neutral `u`, `v` and one. The angles are in degrees. A torus has
+/// the angle around its tube first, and the one around its axis runs back. The
+/// length on a cone runs along its slope.
+fn file_chart(surface: &SolvedSurfaceGeometry) -> [[f64; 3]; 2] {
+    const DEGREES: f64 = 180.0 / std::f64::consts::PI;
+    match surface {
+        SolvedSurfaceGeometry::Cylinder(_) => [[DEGREES, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let slope = 1.0 / cone.half_angle().get().portable_cos();
+            [[DEGREES, 0.0, 0.0], [0.0, slope, 0.0]]
+        }
+        SolvedSurfaceGeometry::Sphere(_) => [[DEGREES, 0.0, 0.0], [0.0, DEGREES, 0.0]],
+        SolvedSurfaceGeometry::Torus(_) => [[0.0, DEGREES, 0.0], [-DEGREES, 0.0, 360.0]],
+        _ => IDENTITY_CHART,
+    }
+}
+
 fn source_pcurve(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -4794,8 +4815,16 @@ fn source_pcurve(
 ) -> Result<Pcurve, CodecError> {
     let mut parameter_map = None;
     for surface_id in index.pcurve_support_surfaces(pcurve.id.as_str()) {
-        let candidate =
-            procedural_pcurve_source_map(ctx, index, surface_id)?.unwrap_or((1.0, 0.0, 1.0, 0.0));
+        let candidate = match procedural_pcurve_source_map(ctx, index, surface_id)? {
+            Some((u_factor, u_offset, v_factor, v_offset)) => {
+                [[u_factor, 0.0, u_offset], [0.0, v_factor, v_offset]]
+            }
+            None => index
+                .surfaces
+                .get(surface_id.as_str())
+                .and_then(|surface| surface.geometry.solved())
+                .map_or(IDENTITY_CHART, file_chart),
+        };
         if parameter_map.is_some_and(|existing| existing != candidate) {
             return Err(CodecError::NotImplemented(format!(
                 "IGES pcurve {} is shared by incompatible procedural surface parameterizations",
@@ -4804,19 +4833,12 @@ fn source_pcurve(
         }
         parameter_map = Some(candidate);
     }
-    let Some((u_factor, u_offset, v_factor, v_offset)) = parameter_map else {
+    let Some(chart_rows) = parameter_map.filter(|rows| *rows != IDENTITY_CHART) else {
         return Ok(pcurve.clone());
     };
     let mut pcurve = pcurve.clone();
     let PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {
-        if (u_factor, u_offset, v_factor, v_offset) == (1.0, 0.0, 1.0, 0.0) {
-            return Ok(pcurve);
-        }
-        let chart = cadmpeg_ir::transform::Transform2::affine([
-            [u_factor, 0.0, u_offset],
-            [0.0, v_factor, v_offset],
-        ])
-        .ok_or_else(|| {
+        let chart = cadmpeg_ir::transform::Transform2::affine(chart_rows).ok_or_else(|| {
             CodecError::NotImplemented(format!(
                 "IGES pcurve {} has no affine source chart",
                 pcurve.id
@@ -4835,13 +4857,11 @@ fn source_pcurve(
     nurbs
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
-                point.u.mul_add(u_factor, u_offset),
-                point.v.mul_add(v_factor, v_offset),
-            ))
-            .ok_or_else(|| {
-                NurbsError::Structure("control_points contains a non-finite point".into())
-            })
+            let [u, v] = chart_rows
+                .map(|[along_u, along_v, offset]| along_u * point.u + along_v * point.v + offset);
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).ok_or_else(
+                || NurbsError::Structure("control_points contains a non-finite point".into()),
+            )
         })
         .map_err(|error| {
             CodecError::malformed(format_args!(

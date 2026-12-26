@@ -35,6 +35,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::planar::encloses;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -479,28 +480,56 @@ fn procedural_source_parameter_map(
     )
 }
 
+/// The neutral parameters of a surface, each as one coordinate of the file
+/// with a factor and an offset.
+type ParameterMap = [(FileCoordinate, f64, f64); 2];
+
+#[derive(Clone, Copy)]
+enum FileCoordinate {
+    First,
+    Second,
+}
+
+impl FileCoordinate {
+    fn of<T>(self, [first, second]: [T; 2]) -> T {
+        match self {
+            Self::First => first,
+            Self::Second => second,
+        }
+    }
+}
+
+/// How `support` maps the coordinates of a parameter curve, already scaled by
+/// the length factor, to its neutral parameters. A Type 190 to 198 surface
+/// has its angles in degrees, and a torus has the angle around its tube first
+/// and the one around its axis running back.
 fn pcurve_parameter_map(
     source_map: ProceduralSourceParameterMap,
     support: &PcurveSupport<'_>,
-) -> Option<(f64, f64, f64, f64)> {
+) -> Option<ParameterMap> {
+    use FileCoordinate::{First, Second};
+    let plain = |u: f64, v: f64| Some([(First, u, 0.0), (Second, v, 0.0)]);
+    let angle = 1.0_f64.to_radians() / support.factor;
     match source_map {
         ProceduralSourceParameterMap::Mapped(parameter_map) => {
-            source_parameter_map_to_neutral(parameter_map, support.factor)
+            source_parameter_map_to_neutral(parameter_map, support.factor).map(
+                |(u_factor, u_offset, v_factor, v_offset)| {
+                    [(First, u_factor, u_offset), (Second, v_factor, v_offset)]
+                },
+            )
         }
         ProceduralSourceParameterMap::Unavailable => None,
         ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
-            SolvedSurfaceGeometry::Plane(_) => Some((1.0, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Cylinder(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Cone(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Sphere(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
+            SolvedSurfaceGeometry::Plane(_) => plain(1.0, 1.0),
+            SolvedSurfaceGeometry::Cylinder(_) => plain(angle, 1.0),
+            SolvedSurfaceGeometry::Cone(cone) => {
+                plain(angle, cone.half_angle().get().portable_cos())
             }
+            SolvedSurfaceGeometry::Sphere(_) => plain(angle, angle),
             SolvedSurfaceGeometry::Torus(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
+                Some([(Second, -angle, std::f64::consts::TAU), (First, angle, 0.0)])
             }
-            SolvedSurfaceGeometry::Nurbs(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
-            }
+            SolvedSurfaceGeometry::Nurbs(_) => plain(1.0 / support.factor, 1.0 / support.factor),
             SolvedSurfaceGeometry::Polygonal(_)
             | SolvedSurfaceGeometry::Transformed(_)
             | SolvedSurfaceGeometry::Unknown { .. } => None,
@@ -576,18 +605,17 @@ fn pcurve_geometry_for_curve_id(
             None
         }
     };
-    let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
-    else {
+    let Some(parameter_map) = pcurve_parameter_map(source_map, support) else {
         return Ok(None);
     };
     let map_point = |point: FinitePoint3| -> Result<FinitePoint2, NurbsError> {
         let point = point.get();
         let mapped = source_parameter_map.map_or_else(
             || {
-                Point2::new(
-                    point.x.mul_add(u_factor, u_offset),
-                    point.y.mul_add(v_factor, v_offset),
-                )
+                let [u, v] = parameter_map.map(|(coordinate, factor, offset)| {
+                    coordinate.of([point.x, point.y]).mul_add(factor, offset)
+                });
+                Point2::new(u, v)
             },
             |(u_factor, u_offset, v_factor, v_offset)| {
                 source_parameter_point_to_neutral(
@@ -1048,8 +1076,7 @@ fn source_curve_control_polygon_within_bounds(
     };
     let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
-    let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
-    else {
+    let Some([u_map, v_map]) = pcurve_parameter_map(source_map, support) else {
         return Ok(false);
     };
     let Some(controls) = source_curve_control_intervals(
@@ -1080,11 +1107,14 @@ fn source_curve_control_polygon_within_bounds(
             mid
         }
     };
-    for [u, v, _] in controls {
-        let Some(u) = affine_parameter_interval(u, u_factor, u_offset) else {
+    for [first, second, _] in controls {
+        let mapped = |(coordinate, factor, offset): (FileCoordinate, f64, f64)| {
+            affine_parameter_interval(coordinate.of([first, second]), factor, offset)
+        };
+        let Some(u) = mapped(u_map) else {
             return Ok(false);
         };
-        let Some(v) = affine_parameter_interval(v, v_factor, v_offset) else {
+        let Some(v) = mapped(v_map) else {
             return Ok(false);
         };
         let u_ok = parameter_interval_reaches_bounds(u, bounds[0], bounds[1]);

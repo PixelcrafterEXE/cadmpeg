@@ -68,6 +68,19 @@ impl<'ir> TopologyIndex<'ir> {
                 .stated()
                 .filter_map(|loop_id| loops.get(loop_id.as_str()).copied())
             {
+                let anchored = loop_.anchored_vertex_uses().iter();
+                let vertex_pcurves = anchored.flat_map(|vertex_use| &vertex_use.pcurves).chain(
+                    loop_
+                        .singular_vertex()
+                        .into_iter()
+                        .flat_map(|(_, uses)| uses),
+                );
+                for pcurve_use in vertex_pcurves {
+                    pcurve_supports
+                        .entry(pcurve_use.pcurve.as_str())
+                        .or_default()
+                        .insert(&face.surface);
+                }
                 for coedge in loop_
                     .coedges()
                     .iter()

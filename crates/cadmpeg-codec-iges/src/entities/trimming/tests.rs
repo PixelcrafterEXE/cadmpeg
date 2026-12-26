@@ -12,6 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -40,6 +41,7 @@ use super::cluster_boundary_positions;
 use super::coordinate_quantum;
 use super::linear_boundary_relationship_is_valid;
 use super::linear_boundary_rings;
+use super::pcurve_parameter_map;
 use super::pcurve_within_declared_bounds;
 use super::BoundarySpace;
 use super::BoundarySurfaceKind;
@@ -47,6 +49,8 @@ use super::BoundaryVertexClusterError;
 use super::BoundaryVertexCreationError;
 use super::FaceTolerancePolicy;
 use super::LinearBoundaryGeometry;
+use super::PcurveSupport;
+use super::ProceduralSourceParameterMap;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::closed_ring_linear_nurbs_parameters;
@@ -1425,4 +1429,49 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
             BoundaryVertexClusterError::NonTransitive
         ))
     ));
+}
+
+#[test]
+fn a_file_states_the_angles_of_an_analytic_surface_in_degrees() {
+    let map = |geometry: SurfaceGeometry, factor: f64, file: [f64; 2]| {
+        let surface_id = SurfaceId::mint("test:model:surface#support").expect("identity");
+        let support = PcurveSupport {
+            surface_id: &surface_id,
+            geometry: &geometry,
+            factor,
+        };
+        pcurve_parameter_map(ProceduralSourceParameterMap::NotApplicable, &support)
+            .expect("a parameter map")
+            .map(|(coordinate, scale, offset)| {
+                coordinate.of(file.map(|value| value * factor)) * scale + offset
+            })
+    };
+    let near = |found: [f64; 2], expected: [f64; 2]| {
+        for (found, expected) in found.into_iter().zip(expected) {
+            assert!((found - expected).abs() < 1.0e-12, "{found} != {expected}");
+        }
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let cylinder = CylinderSurface::try_new(origin, axis, reference, 5.0).expect("a cylinder");
+    let torus = TorusSurface::try_new(origin, axis, reference, 20.0, 5.0).expect("a torus");
+    let solved = SurfaceGeometry::Solved;
+    // The length along a cylinder is in the unit of the file.
+    near(
+        map(
+            solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+            25.4,
+            [90.0, 2.0],
+        ),
+        [std::f64::consts::FRAC_PI_2, 50.8],
+    );
+    near(
+        map(
+            solved(SolvedSurfaceGeometry::Torus(torus)),
+            25.4,
+            [90.0, 270.0],
+        ),
+        [std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2],
+    );
 }
